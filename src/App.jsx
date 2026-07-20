@@ -1,18 +1,21 @@
 import React, { lazy, Suspense } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 
-// Layouts - Pastikan folder 'layouts' pakai 's'
+// Layouts 
 const MainLayout = lazy(() => import('./layouts/MainLayout.jsx'));
 const AuthLayout = lazy(() => import('./layouts/AuthLayout.jsx'));
+const ProtectedRoute = lazy(() => import('./components/ProtectedRoute.jsx')); // Impor pelindung rute
 
-// Pages - Mengikuti folder 'atuh' sesuai foto image_fe9a96.png
-const Login = lazy(() => import('./pages/atuh/Login.jsx')); 
+// Pages 
+const Login = lazy(() => import('./pages/auth/Login.jsx')); 
 
-// Halaman Dashboard
+// Halaman Dashboard & Admin
 const Dashboard = lazy(() => import('./pages/dashboard/Dashboard.jsx'));
 const InputPanen = lazy(() => import('./pages/dashboard/InputPanen.jsx'));
 const Validasi = lazy(() => import('./pages/dashboard/Validasi.jsx'));
 const History = lazy(() => import('./pages/dashboard/History.jsx'));
+
+// Halaman Pemanen
 const RincianPremi = lazy(() => import('./pages/pemanen/RincianPremi.jsx'));
 
 function App() {
@@ -24,22 +27,33 @@ function App() {
         </div>
       }>
         <Routes>
-          {/* Jalur Autentikasi menggunakan AuthLayout */}
+          {/* Jalur Autentikasi (Bisa diakses publik / tamu yang belum login) */}
           <Route path="/" element={<AuthLayout />}>
-            <Route index element={<Navigate to="/login" />} />
+            <Route index element={<Navigate to="/login" replace />} />
             <Route path="login" element={<Login />} />
           </Route>
 
-          {/* Jalur Utama menggunakan MainLayout */}
+          {/* JALUR UTAMA DENGAN PROTEKSI HAK AKSES */}
           <Route path="/" element={<MainLayout />}>
-            <Route path="dashboard" element={<Dashboard />} />
-            <Route path="input-panen" element={<InputPanen />} />
-            <Route path="validasi" element={<Validasi />} />
-            <Route path="history" element={<History />} />
-            <Route path="rincian-premi" element={<RincianPremi />} />
+            
+            {/* Rute Khusus Akses Admin */}
+            <Route element={<ProtectedRoute allowedRoles={['admin']} />}>
+              <Route path="dashboard" element={<Dashboard />} />
+              <Route path="input-panen" element={<InputPanen />} />
+              <Route path="history" element={<History />} />
+              <Route path="validasi/:id_panen" element={<Validasi />} />
+            </Route>
+            
+            {/* Rute Khusus Akses Pemanen */}
+            <Route element={<ProtectedRoute allowedRoles={['pemanen']} />}>
+              <Route path="rincian-premi" element={<RincianPremi />} />
+              <Route path="rincian-premi/:id_pemanen" element={<RincianPremi />} />
+            </Route>
+            
           </Route>
 
-          <Route path="*" element={<Navigate to="/login" />} />
+          {/* Fallback pengalihan jika URL tidak valid */}
+          <Route path="*" element={<Navigate to="/login" replace />} />
         </Routes>
       </Suspense>
     </Router>

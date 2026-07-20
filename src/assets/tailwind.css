@@ -1,4 +1,7 @@
 @import "tailwindcss";
+@plugin "daisyui" {
+  themes: ["light"];
+}
 
 @font-face {
     font-family: 'Barlow';
@@ -29,3 +32,4 @@
     --color-biru: #3b82f6;
     --color-kuning: #f59e0b; 
 }
+

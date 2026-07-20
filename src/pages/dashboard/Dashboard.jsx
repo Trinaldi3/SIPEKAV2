@@ -1,412 +1,199 @@
-import React from 'react';
-import {
-  TrendingUp,
-  Users,
-  MapPin,
-  ArrowUpRight,
-  Plus,
-  Search,
-  Bell,
-  LayoutDashboard,
-  Activity,
-  Wallet,
-  ChevronRight,
-} from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import axios from 'axios';
+import { TrendingUp, Users, Wallet, Search } from 'lucide-react';
 
 const Dashboard = () => {
+  const [pemanenData, setPemanenData] = useState([]);
+  const [panenData, setPanenData] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [searchTerm, setSearchTerm] = useState('');
+
+  // LOGIKA PAGINATION
+  const [currentPage, setCurrentPage] = useState(1);
+  const itemsPerPage = 4; // Menampilkan 4 card per halaman 
+
+  useEffect(() => {
+    fetchData();
+  }, []);
+
+  const fetchData = async () => {
+    try {
+      const [resPemanen, resPanen] = await Promise.all([
+        axios.get('http://127.0.0.1:8000/api/pemanen'),
+        axios.get('http://127.0.0.1:8000/api/panen')
+      ]);
+      setPemanenData(resPemanen.data.data || []);
+      setPanenData(resPanen.data.data || []);
+      setLoading(false);
+    } catch (error) {
+      console.error("Gagal mengambil data:", error);
+      setLoading(false);
+    }
+  };
+
+  const hitungUpah = (berat, denda, lahan) => {
+    const hargaBase = 500;
+    const koefisien = lahan === 'Sulit' ? 1.2 : 1.0;
+    const total = (parseFloat(berat || 0) * hargaBase * koefisien) - parseFloat(denda || 0);
+    return total > 0 ? total : 0;
+  };
+
+  // Filter data berdasarkan pencarian
+  const filteredPanen = panenData.filter((panen) => {
+    const nama = panen.pemanen?.nama_pemanen?.toString().toLowerCase() || '';
+    const lahan = panen.kategori_lahan?.toString().toLowerCase() || '';
+    const term = searchTerm.toLowerCase();
+    return nama.includes(term) || lahan.includes(term);
+  });
+
+  // Reset ke halaman 1 jika user mengetik pencarian baru
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm]);
+
+  // Potong data berdasarkan halaman aktif (Pagination Logic)
+  const indexOfLastItem = currentPage * itemsPerPage;
+  const indexOfFirstItem = indexOfLastItem - itemsPerPage;
+  const currentPanen = filteredPanen.slice(indexOfFirstItem, indexOfLastItem);
+
+  // Hitung Total Halaman
+  const totalPages = Math.ceil(filteredPanen.length / itemsPerPage);
+
+  const totalPremiDibayarkan = panenData
+    .filter(p => p.status_bayar == 1)
+    .reduce((acc, curr) => acc + hitungUpah(curr.berat_buah, curr.denda_grading, curr.kategori_lahan), 0);
 
   const stats = [
-    {
-      label: "TOTAL PANEN",
-      value: "12.4 Ton",
-      desc: "Produksi hari ini",
-      icon: TrendingUp,
-      color: "from-[#052E2B] to-[#0B5D54]",
-      text: "text-white",
-      iconBg: "bg-white/10",
-    },
-    {
-      label: "PEMANEN AKTIF",
-      value: "24 Orang",
-      desc: "Sedang bekerja",
-      icon: Users,
-      color: "from-white to-white",
-      text: "text-[#052E2B]",
-      iconBg: "bg-[#0B5D54]/10",
-    },
-    {
-      label: "TOTAL PREMI",
-      value: "Rp 8.2 Jt",
-      desc: "Akumulasi minggu ini",
-      icon: Wallet,
-      color: "from-[#B9FF66] to-[#D4FF9D]",
-      text: "text-[#052E2B]",
-      iconBg: "bg-black/10",
-    },
-  ];
-
-  const activeBlocks = [
-    {
-      id: 1,
-      title: "Panen Blok A-12",
-      subtitle: "Rayon Barat",
-      target: "2.000 Kg",
-      current: "1.250 Kg",
-      progress: 62,
-      workers: "8 Pemanen",
-    },
-    {
-      id: 2,
-      title: "Panen Blok C-08",
-      subtitle: "Rayon Timur",
-      target: "1.500 Kg",
-      current: "1.180 Kg",
-      progress: 80,
-      workers: "6 Pemanen",
-    }
+    { label: "TOTAL PANEN", value: `${panenData.length} Data`, desc: "Total input hari ini", icon: TrendingUp, color: "from-[#052E2B] to-[#0B5D54]", text: "text-white", iconBg: "bg-white/10" },
+    { label: "PEMANEN AKTIF", value: loading ? "..." : `${pemanenData.length} Orang`, desc: "Terdaftar di sistem", icon: Users, color: "from-white to-white", text: "text-[#052E2B]", iconBg: "bg-[#0B5D54]/10" },
+    { label: "TOTAL PREMI DIBAYAR", value: `Rp ${totalPremiDibayarkan.toLocaleString('id-ID')}`, desc: "Total premi terbayar", icon: Wallet, color: "from-[#B9FF66] to-[#D4FF9D]", text: "text-[#052E2B]", iconBg: "bg-black/10" },
   ];
 
   return (
-    <div className="space-y-8">
-
-      {/* TOP HEADER */}
-      <div className="bg-white border border-slate-200 rounded-[32px] p-6 md:p-7 shadow-[0_10px_40px_rgba(0,0,0,0.05)]">
-
-        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-6">
-
-          {/* LEFT */}
-          <div className="flex-1">
-
-            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#0B5D54]/5 border border-[#0B5D54]/10 mb-5">
-              <Activity size={15} className="text-[#0B5D54]" />
-
-              <span className="text-xs font-bold tracking-wide text-[#0B5D54] uppercase">
-                Dashboard Monitoring
-              </span>
-            </div>
-
-            <h1 className="text-[32px] md:text-[42px] leading-tight font-black tracking-tight text-[#052E2B]">
-              Monitoring Panen
-              <span className="block text-[#0B5D54]">
-                Real-Time SIPEKA
-              </span>
-            </h1>
-
-            <p className="mt-4 text-[15px] text-slate-500 leading-7 max-w-2xl">
-              Pantau seluruh aktivitas panen, produktivitas pemanen,
-              dan perhitungan premi secara modern dan terintegrasi.
-            </p>
-
-          </div>
-
-          {/* RIGHT */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-4">
-
-            {/* SEARCH */}
-            <div className="relative w-full sm:w-[300px]">
-
-              <Search
-                size={18}
-                className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
-              />
-
-              <input
-                type="text"
-                placeholder="Cari blok atau pemanen..."
-                className="
-                  w-full
-                  h-[54px]
-                  pl-12
-                  pr-4
-                  rounded-2xl
-                  border
-                  border-slate-200
-                  bg-[#F8FAFC]
-                  text-[14px]
-                  font-medium
-                  outline-none
-                  transition-all
-                  focus:border-[#0B5D54]
-                  focus:ring-4
-                  focus:ring-[#0B5D54]/10
-                "
-              />
-            </div>
-
-            {/* BUTTONS */}
-            <div className="flex items-center gap-3">
-
-              <button
-                className="
-                  w-[54px]
-                  h-[54px]
-                  rounded-2xl
-                  border
-                  border-slate-200
-                  bg-white
-                  flex
-                  items-center
-                  justify-center
-                  hover:bg-slate-50
-                  transition-all
-                "
-              >
-                <Bell size={20} className="text-slate-600" />
-              </button>
-
-              <button
-                className="
-                  h-[54px]
-                  px-6
-                  rounded-2xl
-                  bg-gradient-to-r
-                  from-[#052E2B]
-                  via-[#0B5D54]
-                  to-[#12836F]
-                  text-white
-                  text-[14px]
-                  font-semibold
-                  shadow-[0_15px_30px_rgba(11,93,84,0.22)]
-                  hover:-translate-y-0.5
-                  transition-all
-                  flex
-                  items-center
-                  gap-2
-                "
-              >
-                <Plus size={18} />
-                Input Panen
-              </button>
-
-            </div>
-          </div>
-
-        </div>
-
-      </div>
-
+    <div className="space-y-8 px-4 sm:px-6 lg:px-8">
       {/* STATS */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-
         {stats.map((item, index) => (
-          <div
-            key={index}
-            className={`
-              relative
-              overflow-hidden
-              rounded-[30px]
-              p-6
-              bg-gradient-to-br
-              ${item.color}
-              border
-              border-slate-200
-              shadow-[0_15px_40px_rgba(0,0,0,0.06)]
-            `}
-          >
-
+          <div key={index} className={`relative overflow-hidden rounded-[30px] p-6 bg-gradient-to-br ${item.color} border border-slate-200 shadow-[0_15px_40px_rgba(0,0,0,0.06)]`}>
             <div className="flex items-start justify-between">
-
               <div>
-
-                <p className={`text-[11px] font-bold tracking-[0.18em] uppercase opacity-70 ${item.text}`}>
-                  {item.label}
-                </p>
-
-                <h3 className={`mt-4 text-[38px] leading-none font-black tracking-tight ${item.text}`}>
-                  {item.value}
-                </h3>
-
-                <p className={`mt-3 text-sm opacity-70 ${item.text}`}>
-                  {item.desc}
-                </p>
-
+                <p className={`text-[11px] font-bold tracking-[0.18em] uppercase opacity-70 ${item.text}`}>{item.label}</p>
+                {/* Responsive text size agar di hp tulisan panjang tidak anjlok */}
+                <h3 className={`mt-4 text-[32px] sm:text-[38px] leading-none font-black tracking-tight ${item.text}`}>{item.value}</h3>
               </div>
-
-              <div className={`w-14 h-14 rounded-2xl flex items-center justify-center ${item.iconBg}`}>
-                <item.icon
-                  size={26}
-                  className={item.text}
-                />
+              <div className={`w-14 h-14 rounded-2xl flex items-center justify-center shrink-0 ${item.iconBg}`}>
+                <item.icon size={26} className={item.text} />
               </div>
-
             </div>
-
           </div>
         ))}
-
       </div>
 
-      {/* MONITORING */}
-      <div className="space-y-5">
-
-        <div className="flex items-center justify-between">
-
-          <div>
-            <h2 className="text-[28px] font-black tracking-tight text-[#052E2B]">
-              Monitoring Blok Aktif
-            </h2>
-
-            <p className="text-sm text-slate-500 mt-1">
-              Aktivitas panen dan progres produksi hari ini
-            </p>
-          </div>
-
-          <button className="hidden md:flex items-center gap-2 text-sm font-semibold text-[#0B5D54] hover:underline">
-            Lihat Semua
-            <ChevronRight size={16} />
-          </button>
-
+      {/* MONITORING BLOK */}
+      <div className="space-y-6">
+        {/* Diubah menjadi flex-col di mobile dan flex-row di layar agak besar (sm) agar tatanan tetap rapi */}
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+            <h2 className="text-[24px] sm:text-[28px] font-black tracking-tight text-[#052E2B]">Monitoring Blok Aktif</h2>
+            <div className="flex items-center bg-white border border-slate-200 rounded-full px-4 py-2 shadow-sm w-full sm:w-auto max-w-xs sm:max-w-none">
+                <Search size={18} className="text-slate-400 mr-2 shrink-0" />
+                <input 
+                    type="text" 
+                    placeholder="Cari nama atau lahan..."
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    className="outline-none text-sm text-[#052E2B] placeholder:text-slate-400 w-full"
+                />
+            </div>
         </div>
 
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-
-          {activeBlocks.map((block) => (
-            <div
-              key={block.id}
-              className="
-                bg-white
-                rounded-[32px]
-                border
-                border-slate-200
-                p-7
-                shadow-[0_15px_45px_rgba(0,0,0,0.05)]
-                hover:-translate-y-1
-                transition-all
-              "
-            >
-
-              {/* TOP */}
-              <div className="flex items-start justify-between">
-
-                <div>
-
-                  <div className="inline-flex items-center gap-2 px-3 py-2 rounded-full bg-[#B9FF66]/30 border border-[#B9FF66]/40 mb-5">
-                    <div className="w-2 h-2 rounded-full bg-[#0B5D54]" />
-
-                    <span className="text-[11px] font-bold uppercase tracking-wide text-[#052E2B]">
-                      Sedang Berjalan
-                    </span>
-                  </div>
-
-                  <h3 className="text-[28px] leading-tight font-black tracking-tight text-[#052E2B]">
-                    {block.title}
-                  </h3>
-
-                  <div className="mt-3 flex items-center gap-2 text-sm text-slate-500">
-                    <MapPin size={15} />
-                    {block.subtitle}
-                  </div>
-
-                </div>
-
-                <div className="w-14 h-14 rounded-2xl bg-[#0B5D54]/5 flex items-center justify-center">
-                  <LayoutDashboard
-                    size={24}
-                    className="text-[#0B5D54]"
-                  />
-                </div>
-
-              </div>
-
-              {/* PROGRESS */}
-              <div className="mt-8">
-
-                <div className="flex items-center justify-between mb-3">
-
-                  <span className="text-sm font-semibold text-slate-600">
-                    Progress Produksi
-                  </span>
-
-                  <span className="text-sm font-black text-[#0B5D54]">
-                    {block.progress}%
-                  </span>
-
-                </div>
-
-                <div className="w-full h-4 rounded-full bg-slate-100 overflow-hidden">
-
-                  <div
-                    className="
-                      h-full
-                      rounded-full
-                      bg-gradient-to-r
-                      from-[#052E2B]
-                      via-[#0B5D54]
-                      to-[#B9FF66]
-                    "
-                    style={{ width: `${block.progress}%` }}
-                  />
-
-                </div>
-
-                <div className="mt-4 flex items-center justify-between text-sm">
-
+          {currentPanen.length > 0 ? (
+            currentPanen.map((panen) => (
+              <div key={panen.id_panen} className="bg-white rounded-[32px] border border-slate-200 p-6 sm:p-7 shadow-sm transition-all hover:shadow-md">
+                <div className="flex flex-col sm:flex-row justify-between items-start gap-4 sm:items-start">
                   <div>
-                    <p className="font-bold text-[#052E2B]">
-                      {block.current}
-                    </p>
-
-                    <p className="text-slate-400 text-xs mt-1">
-                      Produksi Saat Ini
-                    </p>
+                    <h3 className="text-[18px] sm:text-[20px] font-black text-[#052E2B]">Lahan: {panen.kategori_lahan}</h3>
+                    <p className="text-[13px] sm:text-sm font-semibold text-[#0B5D54] mt-0.5">Pemanen: {panen.pemanen?.nama_pemanen || 'Data Tidak Ditemukan'}</p>
+                    <p className="text-xs text-slate-400 mt-1">Tanggal: {panen.tanggal_panen}</p>
                   </div>
-
-                  <div className="text-right">
-                    <p className="font-bold text-[#052E2B]">
-                      {block.target}
-                    </p>
-
-                    <p className="text-slate-400 text-xs mt-1">
-                      Target Produksi
-                    </p>
-                  </div>
-
+                  <button 
+                    onClick={() => {
+                      if (panen.status_bayar == 0) {
+                        window.location.href = `/validasi/${panen.id_panen}`;
+                      }
+                    }}
+                    className={`px-4 py-2 rounded-full text-xs font-bold uppercase transition-all shrink-0 self-start ${
+                      panen.status_bayar == 1 
+                        ? 'bg-emerald-100 text-emerald-700' 
+                        : 'bg-red-100 text-red-600 cursor-pointer hover:opacity-85'
+                    }`}
+                  >
+                    {panen.status_bayar == 1 ? 'Dibayarkan' : 'Validasi Gaji'}
+                  </button>
                 </div>
-
-              </div>
-
-              {/* FOOTER */}
-              <div className="mt-8 pt-6 border-t border-slate-100 flex items-center justify-between">
-
-                <div>
-                  <p className="text-sm font-semibold text-[#052E2B]">
-                    {block.workers}
-                  </p>
-
-                  <p className="text-xs text-slate-400 mt-1">
-                    Tim aktif di lapangan
-                  </p>
+                
+                {/* Menggunakan grid-cols-3 agar pas dan rapi di layar ponsel maupun desktop */}
+                <div className="mt-6 grid grid-cols-3 gap-2 text-sm bg-slate-50 p-3.5 sm:p-4 rounded-2xl">
+                    <div className="flex flex-col items-center sm:items-start justify-center text-center sm:text-left">
+                      <span className="text-[9px] text-slate-400 uppercase font-bold tracking-wider">Berat</span>
+                      <span className="font-bold text-black text-xs sm:text-sm mt-0.5">{panen.berat_buah} Kg</span>
+                    </div>
+                    <div className="flex flex-col items-center justify-center text-center">
+                      <span className="text-[9px] text-slate-400 uppercase font-bold tracking-wider">Denda</span>
+                      <span className="font-bold text-red-500 text-xs sm:text-sm mt-0.5">Rp {parseFloat(panen.denda_grading || 0).toLocaleString('id-ID')}</span>
+                    </div>
+                    <div className="flex flex-col items-end justify-center text-right">
+                      <span className="text-[9px] text-slate-400 uppercase font-bold tracking-wider">Premi</span>
+                      <span className="font-black text-[#052E2B] text-xs sm:text-sm mt-0.5">Rp {hitungUpah(panen.berat_buah, panen.denda_grading, panen.kategori_lahan).toLocaleString('id-ID')}</span>
+                    </div>
                 </div>
-
-                <button
-                  className="
-                    h-[50px]
-                    px-5
-                    rounded-2xl
-                    bg-[#052E2B]
-                    text-white
-                    text-sm
-                    font-semibold
-                    flex
-                    items-center
-                    gap-2
-                    hover:bg-[#0B5D54]
-                    transition-all
-                  "
-                >
-                  Detail
-                  <ArrowUpRight size={16} />
-                </button>
-
               </div>
-
-            </div>
-          ))}
-
+            ))
+          ) : (
+            <p className="text-slate-400 p-4 col-span-full text-center">Tidak ada hasil yang ditemukan.</p>
+          )}
         </div>
 
-      </div>
+        {/* KOMPONEN DAISY UI PAGINATION */}
+        {totalPages > 1 && (
+          <div className="flex justify-center pt-4 overflow-x-auto w-full">
+            <div className="join shadow-sm border border-slate-200 rounded-full p-1.5 bg-white gap-1 flex flex-wrap justify-center max-w-full">
+              {/* Tombol Previous */}
+              <button 
+                onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
+                disabled={currentPage === 1}
+                className="join-item btn btn-sm rounded-full bg-transparent border-none text-slate-600 hover:bg-slate-100 disabled:opacity-30 min-h-0 h-9 w-9 px-0"
+              >
+                «
+              </button>
 
+              {/* Tombol Nomor Halaman Dinamis */}
+              {Array.from({ length: totalPages }, (_, i) => i + 1).map(number => (
+                <button
+                  key={number}
+                  onClick={() => setCurrentPage(number)}
+                  className={`join-item btn btn-sm border-none rounded-full min-h-0 h-9 w-9 px-0 ${
+                    currentPage === number 
+                      ? 'bg-[#0B5D54] text-white hover:bg-[#052E2B]' 
+                      : 'bg-transparent text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {number}
+                </button>
+              ))}
+
+              {/* Tombol Next */}
+              <button 
+                onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
+                disabled={currentPage === totalPages}
+                className="join-item btn btn-sm rounded-full bg-transparent border-none text-slate-600 hover:bg-slate-100 disabled:opacity-30 min-h-0 h-9 w-9 px-0"
+              >
+                »
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 };

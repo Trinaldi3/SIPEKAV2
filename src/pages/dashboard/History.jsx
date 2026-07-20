@@ -1,433 +1,256 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import axios from 'axios';
+import * as XLSX from 'xlsx';
 import {
-  Search,
-  Filter,
-  Download,
-  Calendar,
-  ChevronRight,
-  FileText,
-  Wallet,
-  CheckCircle2,
-  Clock3,
-  TrendingUp,
+  Download, ChevronRight, FileText, Wallet,
+  ChevronLeft // Ditambahkan untuk navigasi page-back
 } from 'lucide-react';
 
 const History = () => {
+  const [historyData, setHistoryData] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [isExporting, setIsExporting] = useState(false);
 
-  const [historyData] = useState([
-    {
-      id: 1,
-      tanggal: "12 Mei 2026",
-      nama: "Anto Wijaya",
-      blok: "B-12",
-      berat: "850 Kg",
-      total: "Rp 425.000",
-      status: "Terverifikasi"
-    },
-    {
-      id: 2,
-      tanggal: "11 Mei 2026",
-      nama: "Budi Santoso",
-      blok: "A-04",
-      berat: "1.200 Kg",
-      total: "Rp 600.000",
-      status: "Terverifikasi"
-    },
-    {
-      id: 3,
-      tanggal: "10 Mei 2026",
-      nama: "Slamet",
-      blok: "C-09",
-      berat: "700 Kg",
-      total: "Rp 350.000",
-      status: "Pending"
-    },
-    {
-      id: 4,
-      tanggal: "09 Mei 2026",
-      nama: "Mulyono",
-      blok: "B-10",
-      berat: "950 Kg",
-      total: "Rp 475.000",
-      status: "Terverifikasi"
-    },
-  ]);
+  // State baru untuk penanganan pagination
+  const [currentPage, setCurrentPage] = useState(1);
+  const itemsPerPage = 5; // Mengeset limit tampilan per halaman
+
+  useEffect(() => {
+    const fetchHistory = async () => {
+      try {
+        const response = await axios.get('http://127.0.0.1:8000/api/panen');
+        setHistoryData(response.data.data);
+        setLoading(false);
+      } catch (error) {
+        console.error("Gagal mengambil history:", error);
+        setLoading(false);
+      }
+    };
+    fetchHistory();
+  }, []);
+
+  const hitungUpah = (berat, denda, lahan) => {
+    const hargaBase = 500;
+    const koefisien = lahan === 'Sulit' ? 1.2 : 1.0;
+    const total = (parseFloat(berat) || 0) * hargaBase * koefisien - (parseFloat(denda) || 0);
+    return total > 0 ? total : 0;
+  };
+
+  // FILTER: Hanya menampilkan data yang status_bayar-nya 1 (Dibayarkan)
+  const paidHistory = historyData.filter(data => data.status_bayar == 1);
+
+  // LOGIKAH HITUNG PAGINATION (Diproses dari hasil data yang sudah difilter paidHistory)
+  const indexOfLastItem = currentPage * itemsPerPage;
+  const indexOfFirstItem = indexOfLastItem - itemsPerPage;
+  const currentItems = paidHistory.slice(indexOfFirstItem, indexOfLastItem);
+  const totalPages = Math.ceil(paidHistory.length / itemsPerPage);
+
+  const handlePageChange = (pageNumber) => {
+    setCurrentPage(pageNumber);
+    window.scrollTo({ top: 0, behavior: 'smooth' }); // Otomatis scroll ke atas list saat ganti page
+  };
+
+  // ================== FITUR EXPORT LAPORAN KE EXCEL ==================
+  const handleExportLaporan = () => {
+    if (paidHistory.length === 0) {
+      alert('Belum ada data riwayat yang bisa diexport.');
+      return;
+    }
+
+    setIsExporting(true);
+
+    try {
+      // 1. Susun data mentah menjadi format tabel yang rapi
+      const rows = paidHistory.map((data, index) => {
+        const totalPremi = hitungUpah(data.berat_buah, data.denda_grading, data.kategori_lahan);
+        return {
+          'No': index + 1,
+          'Nama Pemanen': data.pemanen?.nama_pemanen || 'N/A',
+          'Tanggal Panen': data.tanggal_panen,
+          'Kategori Lahan': data.kategori_lahan,
+          'Berat Buah (Kg)': parseFloat(data.berat_buah) || 0,
+          'Denda Grading (Rp)': parseFloat(data.denda_grading) || 0,
+          'Total Premi (Rp)': totalPremi,
+          'Status': 'Dibayarkan',
+        };
+      });
+
+      // 2. Hitung baris total di paling bawah
+      const totalKeseluruhan = paidHistory.reduce(
+        (acc, data) => acc + hitungUpah(data.berat_buah, data.denda_grading, data.kategori_lahan),
+        0
+      );
+      rows.push({
+        'No': '',
+        'Nama Pemanen': '',
+        'Tanggal Panen': '',
+        'Kategori Lahan': '',
+        'Berat Buah (Kg)': '',
+        'Denda Grading (Rp)': 'TOTAL',
+        'Total Premi (Rp)': totalKeseluruhan,
+        'Status': '',
+      });
+
+      // 3. Buat worksheet dari data
+      const worksheet = XLSX.utils.json_to_sheet(rows);
+
+      // 4. Atur lebar kolom supaya rapi dan enak dibaca
+      worksheet['!cols'] = [
+        { wch: 5 },  // No
+        { wch: 25 }, // Nama Pemanen
+        { wch: 15 }, // Tanggal Panen
+        { wch: 15 }, // Kategori Lahan
+        { wch: 16 }, // Berat Buah
+        { wch: 18 }, // Denda Grading
+        { wch: 18 }, // Total Premi
+        { wch: 14 }, // Status
+      ];
+
+      // 5. Buat workbook dan tempelkan worksheet
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'Rekap Premi');
+
+      // 6. Generate nama file otomatis berdasarkan tanggal export
+      const today = new Date();
+      const tanggalFile = today.toISOString().slice(0, 10); // YYYY-MM-DD
+      const fileName = `Laporan_Rekap_Premi_${tanggalFile}.xlsx`;
+
+      // 7. Trigger download ke browser
+      XLSX.writeFile(workbook, fileName);
+    } catch (error) {
+      console.error('Gagal export laporan:', error);
+      alert('Terjadi kesalahan saat membuat file laporan.');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+  // ======================================================================
 
   return (
-    <div className="space-y-8">
-
-      {/* HEADER */}
-      <div className="bg-white border border-slate-200 rounded-[32px] p-6 md:p-7 shadow-[0_10px_40px_rgba(0,0,0,0.05)]">
-
-        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-6">
-
-          {/* LEFT */}
+    <div className="space-y-8 px-2 sm:px-0">
+      {/* HEADER (Responsif: bertumpuk di HP, berjajar di layar agak besar) */}
+      <div className="bg-white border border-slate-200 rounded-[32px] p-6 sm:p-7 shadow-[0_10px_40px_rgba(0,0,0,0.05)]">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-6">
           <div>
-
-            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#0B5D54]/5 border border-[#0B5D54]/10 mb-5">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 sm:px-4 sm:py-2 rounded-full bg-[#0B5D54]/5 border border-[#0B5D54]/10 mb-4 sm:mb-5">
               <Wallet size={15} className="text-[#0B5D54]" />
-
-              <span className="text-xs font-bold tracking-wide text-[#0B5D54] uppercase">
-                Riwayat Penggajian
-              </span>
+              <span className="text-[10px] sm:text-xs font-bold text-[#0B5D54] uppercase tracking-wider">Riwayat Penggajian (Dibayarkan)</span>
             </div>
-
-            <h1 className="text-[32px] md:text-[42px] leading-tight font-black tracking-tight text-[#052E2B]">
-              Rekapitulasi
-              <span className="block text-[#0B5D54]">
-                Premi & Penggajian
-              </span>
-            </h1>
-
-            <p className="mt-4 text-[15px] text-slate-500 leading-7 max-w-2xl">
-              Monitoring histori panen, total premi,
-              serta status verifikasi penggajian pemanen secara real-time.
-            </p>
-
+            <h1 className="text-[32px] sm:text-[42px] font-black text-[#052E2B] leading-tight">Rekapitulasi Premi</h1>
           </div>
-
-          {/* RIGHT */}
-          <div className="flex flex-wrap items-center gap-4">
-
-            <button
-              className="
-                h-[54px]
-                px-5
-                rounded-2xl
-                border
-                border-slate-200
-                bg-white
-                text-slate-600
-                font-semibold
-                flex
-                items-center
-                gap-2
-                hover:bg-slate-50
-                transition-all
-              "
-            >
-              <Filter size={18} />
-              Filter
-            </button>
-
-            <button
-              className="
-                h-[54px]
-                px-6
-                rounded-2xl
-                bg-gradient-to-r
-                from-[#052E2B]
-                via-[#0B5D54]
-                to-[#12836F]
-                text-white
-                text-[14px]
-                font-semibold
-                shadow-[0_15px_30px_rgba(11,93,84,0.22)]
-                hover:-translate-y-0.5
-                transition-all
-                flex
-                items-center
-                gap-2
-              "
-            >
-              <Download size={18} />
-              Export Laporan
-            </button>
-
-          </div>
-
-        </div>
-
-      </div>
-
-      {/* STATS */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-
-        {/* CARD 1 */}
-        <div className="bg-gradient-to-br from-[#052E2B] to-[#0B5D54] rounded-[30px] p-6 text-white shadow-[0_15px_40px_rgba(0,0,0,0.06)]">
-
-          <div className="flex items-start justify-between">
-
-            <div>
-
-              <p className="text-[11px] font-bold tracking-[0.18em] uppercase opacity-70">
-                Total Premi
-              </p>
-
-              <h3 className="mt-4 text-[36px] leading-none font-black tracking-tight">
-                Rp 1.8 Jt
-              </h3>
-
-              <p className="mt-3 text-sm opacity-70">
-                Akumulasi minggu ini
-              </p>
-
-            </div>
-
-            <div className="w-14 h-14 rounded-2xl bg-white/10 flex items-center justify-center">
-              <TrendingUp size={26} />
-            </div>
-
-          </div>
-
-        </div>
-
-        {/* CARD 2 */}
-        <div className="bg-white border border-slate-200 rounded-[30px] p-6 shadow-[0_15px_40px_rgba(0,0,0,0.05)]">
-
-          <div className="flex items-start justify-between">
-
-            <div>
-
-              <p className="text-[11px] font-bold tracking-[0.18em] uppercase text-slate-400">
-                TERVERIFIKASI
-              </p>
-
-              <h3 className="mt-4 text-[36px] leading-none font-black tracking-tight text-[#052E2B]">
-                24 Data
-              </h3>
-
-              <p className="mt-3 text-sm text-slate-500">
-                Sudah disetujui sistem
-              </p>
-
-            </div>
-
-            <div className="w-14 h-14 rounded-2xl bg-emerald-50 flex items-center justify-center">
-              <CheckCircle2
-                size={26}
-                className="text-emerald-600"
-              />
-            </div>
-
-          </div>
-
-        </div>
-
-        {/* CARD 3 */}
-        <div className="bg-white border border-slate-200 rounded-[30px] p-6 shadow-[0_15px_40px_rgba(0,0,0,0.05)]">
-
-          <div className="flex items-start justify-between">
-
-            <div>
-
-              <p className="text-[11px] font-bold tracking-[0.18em] uppercase text-slate-400">
-                PENDING
-              </p>
-
-              <h3 className="mt-4 text-[36px] leading-none font-black tracking-tight text-[#052E2B]">
-                3 Data
-              </h3>
-
-              <p className="mt-3 text-sm text-slate-500">
-                Menunggu verifikasi
-              </p>
-
-            </div>
-
-            <div className="w-14 h-14 rounded-2xl bg-orange-50 flex items-center justify-center">
-              <Clock3
-                size={26}
-                className="text-orange-500"
-              />
-            </div>
-
-          </div>
-
-        </div>
-
-      </div>
-
-      {/* SEARCH */}
-      <div className="bg-white border border-slate-200 rounded-[30px] p-5 shadow-[0_10px_35px_rgba(0,0,0,0.04)]">
-
-        <div className="relative">
-
-          <Search
-            size={18}
-            className="absolute left-5 top-1/2 -translate-y-1/2 text-slate-400"
-          />
-
-          <input
-            type="text"
-            placeholder="Cari nama pemanen atau kode blok..."
-            className="
-              w-full
-              h-[58px]
-              pl-14
-              pr-4
-              rounded-2xl
-              border
-              border-slate-200
-              bg-[#F8FAFC]
-              text-[14px]
-              font-medium
-              outline-none
-              transition-all
-              focus:border-[#0B5D54]
-              focus:ring-4
-              focus:ring-[#0B5D54]/10
-            "
-          />
-
-        </div>
-
-      </div>
-
-      {/* LIST */}
-      <div className="space-y-5">
-
-        {historyData.map((data) => (
-          <div
-            key={data.id}
-            className="
-              bg-white
-              rounded-[30px]
-              border
-              border-slate-200
-              p-6
-              shadow-[0_12px_35px_rgba(0,0,0,0.04)]
-              hover:-translate-y-1
-              transition-all
-              group
-            "
+          <button
+            onClick={handleExportLaporan}
+            disabled={isExporting || loading || paidHistory.length === 0}
+            className="h-[48px] sm:h-[54px] px-6 rounded-2xl bg-[#0B5D54] text-white font-semibold flex items-center gap-2 text-sm shrink-0 w-full sm:w-auto justify-center disabled:opacity-50 disabled:cursor-not-allowed hover:bg-[#052E2B] transition-colors"
           >
+            <Download size={18} /> {isExporting ? 'Menyiapkan...' : 'Export Laporan'}
+          </button>
+        </div>
+      </div>
 
-            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-6">
-
-              {/* LEFT */}
-              <div className="flex items-start gap-5">
-
-                <div className="w-16 h-16 rounded-2xl bg-[#0B5D54]/5 flex items-center justify-center flex-shrink-0">
-                  <FileText
-                    size={28}
-                    className="text-[#0B5D54]"
-                  />
-                </div>
-
-                <div>
-
-                  <div className="flex flex-wrap items-center gap-3 mb-3">
-
-                    <span className="px-3 py-2 rounded-full bg-[#B9FF66]/30 border border-[#B9FF66]/40 text-[11px] font-bold uppercase tracking-wide text-[#052E2B]">
-                      Blok {data.blok}
-                    </span>
-
-                    <div className="flex items-center gap-2 text-sm text-slate-400">
-                      <Calendar size={14} />
-                      {data.tanggal}
+      {/* LIST DATA */}
+      <div className="space-y-5">
+        {loading ? (
+          <p className="text-center text-slate-400 py-8 text-sm font-medium animate-pulse">Memuat data riwayat...</p>
+        ) : paidHistory.length > 0 ? (
+          <>
+            {/* Hanya memetakan data item halaman aktif (currentItems) */}
+            {currentItems.map((data) => (
+              <div key={data.id_panen} className="bg-white rounded-[30px] border border-slate-200 p-5 sm:p-6 shadow-sm hover:shadow-md transition-all">
+                {/* Blok data diubah menjadi tumpukan vertikal pada layar kecil dan row pada desktop besar */}
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+                  
+                  {/* Sisi Kiri: Ikon & Identitas Pemanen */}
+                  <div className="flex items-start gap-4 sm:gap-5">
+                    <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-[#0B5D54]/5 flex items-center justify-center shrink-0">
+                      <FileText size={24} className="text-[#0B5D54]" />
                     </div>
-
+                    <div className="min-w-0">
+                      <span className="px-3 py-0.5 rounded-full bg-[#B9FF66]/20 text-[9px] font-extrabold uppercase text-[#052E2B] tracking-wider">
+                        Blok {data.kategori_lahan}
+                      </span>
+                      <h3 className="text-[17px] sm:text-[20px] font-black mt-2 text-slate-800 truncate">
+                        {data.pemanen?.nama_pemanen || "N/A"}
+                      </h3>
+                      <p className="text-xs text-slate-400 mt-0.5">Tanggal: {data.tanggal_panen}</p>
+                    </div>
                   </div>
 
-                  <h3 className="text-[24px] font-black tracking-tight text-[#052E2B]">
-                    {data.nama}
-                  </h3>
-
-                  <p className="mt-2 text-sm text-slate-500">
-                    Hasil panen {data.berat}
-                  </p>
+                  {/* Sisi Kanan: Total Premi, Label Status, dan Tombol Navigasi */}
+                  <div className="flex items-center justify-between md:justify-end gap-6 border-t border-slate-50 pt-4 md:border-t-0 md:pt-0">
+                    <div className="text-left md:text-right">
+                      <p className="text-[9px] uppercase font-bold text-slate-400 tracking-wider">Total Premi</p>
+                      <h4 className="text-[18px] sm:text-[20px] font-black text-[#052E2B] mt-0.5">
+                        Rp {hitungUpah(data.berat_buah, data.denda_grading, data.kategori_lahan).toLocaleString('id-ID')}
+                      </h4>
+                    </div>
+                    
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="px-3 py-1.5 rounded-xl text-[9px] font-bold uppercase bg-emerald-50 text-emerald-600 border border-emerald-100 tracking-wide">
+                        Dibayarkan
+                      </span>
+                      <button className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl border border-slate-200 flex items-center justify-center hover:bg-[#0B5D54] hover:text-white transition-all text-slate-500">
+                        <ChevronRight size={18} />
+                      </button>
+                    </div>
+                  </div>
 
                 </div>
-
               </div>
+            ))}
 
-              {/* RIGHT */}
-              <div className="flex flex-col sm:flex-row sm:items-center gap-5">
-
-                <div className="sm:text-right">
-
-                  <p className="text-[11px] font-bold tracking-[0.18em] uppercase text-slate-400">
-                    Total Premi
-                  </p>
-
-                  <h4 className="mt-2 text-[28px] font-black tracking-tight text-[#052E2B]">
-                    {data.total}
-                  </h4>
-
-                </div>
-
-                <div className="flex items-center gap-4">
-
-                  <span
-                    className={`
-                      px-4
-                      py-2
-                      rounded-2xl
-                      text-[11px]
-                      font-bold
-                      uppercase
-                      tracking-wide
-                      ${
-                        data.status === "Terverifikasi"
-                          ? "bg-emerald-50 text-emerald-700 border border-emerald-100"
-                          : "bg-orange-50 text-orange-600 border border-orange-100"
-                      }
-                    `}
+            {/* NAVIGATOR PAGINATION (Hanya muncul jika halaman lebih dari 1) */}
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between bg-white border border-slate-200 px-6 py-4 rounded-[24px] shadow-sm">
+                <span className="text-xs sm:text-sm font-medium text-slate-500">
+                  Menampilkan <span className="font-bold text-slate-700">{indexOfFirstItem + 1}</span> - <span className="font-bold text-slate-700">{Math.min(indexOfLastItem, paidHistory.length)}</span> dari <span className="font-bold text-slate-700">{paidHistory.length}</span> riwayat
+                </span>
+                
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => handlePageChange(currentPage - 1)}
+                    disabled={currentPage === 1}
+                    className="w-9 h-9 rounded-xl border border-slate-200 bg-white flex items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-white transition-all duration-200"
                   >
-                    {data.status}
-                  </span>
+                    <ChevronLeft size={18} />
+                  </button>
+                  
+                  <div className="flex items-center gap-1">
+                    {[...Array(totalPages)].map((_, idx) => {
+                      const pageNum = idx + 1;
+                      return (
+                        <button
+                          key={pageNum}
+                          onClick={() => handlePageChange(pageNum)}
+                          className={`w-9 h-9 text-xs font-bold rounded-xl transition-all duration-200 ${
+                            currentPage === pageNum
+                              ? 'bg-[#0B5D54] text-white'
+                              : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          {pageNum}
+                        </button>
+                      );
+                    })}
+                  </div>
 
                   <button
-                    className="
-                      w-12
-                      h-12
-                      rounded-2xl
-                      border
-                      border-slate-200
-                      flex
-                      items-center
-                      justify-center
-                      text-slate-400
-                      hover:bg-[#0B5D54]
-                      hover:text-white
-                      transition-all
-                    "
+                    onClick={() => handlePageChange(currentPage + 1)}
+                    disabled={currentPage === totalPages}
+                    className="w-9 h-9 rounded-xl border border-slate-200 bg-white flex items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-white transition-all duration-200"
                   >
-                    <ChevronRight size={20} />
+                    <ChevronRight size={18} />
                   </button>
-
                 </div>
-
               </div>
-
-            </div>
-
+            )}
+          </>
+        ) : (
+          <div className="flex flex-col items-center justify-center p-12 bg-white border border-slate-200 rounded-[32px] text-center min-h-[300px]">
+             <p className="text-center text-sm text-slate-500 font-medium">Belum ada riwayat gaji yang dibayarkan.</p>
           </div>
-        ))}
-
+        )}
       </div>
-
-      {/* INFO */}
-      <div className="bg-gradient-to-r from-blue-50 to-cyan-50 border border-blue-100 rounded-[30px] p-6">
-
-        <div className="flex items-start gap-4">
-
-          <div className="w-14 h-14 rounded-2xl bg-blue-100 flex items-center justify-center flex-shrink-0">
-            <Calendar
-              size={26}
-              className="text-blue-600"
-            />
-          </div>
-
-          <div>
-
-            <h4 className="text-lg font-bold text-blue-900">
-              Sinkronisasi Data Sistem
-            </h4>
-
-            <p className="mt-2 text-sm leading-7 text-blue-700">
-              Menampilkan data yang telah tersinkronisasi dengan server SIPEKA.
-              Data yang diinput saat offline akan otomatis diperbarui
-              ketika perangkat kembali terhubung ke internet.
-            </p>
-
-          </div>
-
-        </div>
-
-      </div>
-
     </div>
   );
 };
