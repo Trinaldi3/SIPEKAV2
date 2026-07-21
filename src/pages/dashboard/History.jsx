@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import * as XLSX from 'xlsx';
+import ExcelJS from 'exceljs';
+import { saveAs } from 'file-saver';
 import {
   Download, ChevronRight, FileText, Wallet,
   ChevronLeft // Ditambahkan untuk navigasi page-back
@@ -50,8 +51,8 @@ const History = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' }); // Otomatis scroll ke atas list saat ganti page
   };
 
-  // ================== FITUR EXPORT LAPORAN KE EXCEL ==================
-  const handleExportLaporan = () => {
+  // ================== FITUR EXPORT LAPORAN KE EXCEL (BERGAYA) ==================
+  const handleExportLaporan = async () => {
     if (paidHistory.length === 0) {
       alert('Belum ada data riwayat yang bisa diexport.');
       return;
@@ -60,63 +61,143 @@ const History = () => {
     setIsExporting(true);
 
     try {
-      // 1. Susun data mentah menjadi format tabel yang rapi
-      const rows = paidHistory.map((data, index) => {
-        const totalPremi = hitungUpah(data.berat_buah, data.denda_grading, data.kategori_lahan);
-        return {
-          'No': index + 1,
-          'Nama Pemanen': data.pemanen?.nama_pemanen || 'N/A',
-          'Tanggal Panen': data.tanggal_panen,
-          'Kategori Lahan': data.kategori_lahan,
-          'Berat Buah (Kg)': parseFloat(data.berat_buah) || 0,
-          'Denda Grading (Rp)': parseFloat(data.denda_grading) || 0,
-          'Total Premi (Rp)': totalPremi,
-          'Status': 'Dibayarkan',
+      const workbook = new ExcelJS.Workbook();
+      workbook.creator = 'SIPEKA';
+      workbook.created = new Date();
+
+      const sheet = workbook.addWorksheet('Rekap Premi', {
+        views: [{ state: 'frozen', ySplit: 4 }], // baris header tetap terlihat saat scroll
+      });
+
+      // Warna tema (senada dengan warna aplikasi #0B5D54)
+      const WARNA_HEADER = '0B5D54';
+      const WARNA_JUDUL = '052E2B';
+      const WARNA_SELANG_SELING = 'F0FAF8';
+      const WARNA_TOTAL = 'B9FF66';
+
+      // ---------- JUDUL LAPORAN ----------
+      sheet.mergeCells('A1:H1');
+      const titleCell = sheet.getCell('A1');
+      titleCell.value = 'LAPORAN REKAPITULASI PREMI PEMANEN — SIPEKA';
+      titleCell.font = { bold: true, size: 14, color: { argb: 'FFFFFFFF' } };
+      titleCell.alignment = { vertical: 'middle', horizontal: 'center' };
+      titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${WARNA_JUDUL}` } };
+      sheet.getRow(1).height = 28;
+
+      sheet.mergeCells('A2:H2');
+      const subtitleCell = sheet.getCell('A2');
+      const tanggalCetak = new Date().toLocaleDateString('id-ID', {
+        day: 'numeric', month: 'long', year: 'numeric',
+      });
+      subtitleCell.value = `Dicetak pada ${tanggalCetak} — Total ${paidHistory.length} transaksi dibayarkan`;
+      subtitleCell.font = { italic: true, size: 10, color: { argb: 'FF64748B' } };
+      subtitleCell.alignment = { vertical: 'middle', horizontal: 'center' };
+      sheet.getRow(2).height = 20;
+
+      sheet.getRow(3).height = 6; // spasi kosong
+
+      // ---------- HEADER TABEL ----------
+      const headerRow = sheet.addRow([
+        'No', 'Nama Pemanen', 'Tanggal Panen', 'Kategori Lahan',
+        'Berat Buah (Kg)', 'Denda Grading (Rp)', 'Total Premi (Rp)', 'Status',
+      ]);
+      headerRow.eachCell((cell) => {
+        cell.font = { bold: true, color: { argb: 'FFFFFFFF' }, size: 11 };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${WARNA_HEADER}` } };
+        cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+        cell.border = {
+          top: { style: 'thin', color: { argb: 'FFFFFFFF' } },
+          bottom: { style: 'thin', color: { argb: 'FFFFFFFF' } },
+          left: { style: 'thin', color: { argb: 'FFFFFFFF' } },
+          right: { style: 'thin', color: { argb: 'FFFFFFFF' } },
         };
       });
+      headerRow.height = 26;
 
-      // 2. Hitung baris total di paling bawah
-      const totalKeseluruhan = paidHistory.reduce(
-        (acc, data) => acc + hitungUpah(data.berat_buah, data.denda_grading, data.kategori_lahan),
-        0
-      );
-      rows.push({
-        'No': '',
-        'Nama Pemanen': '',
-        'Tanggal Panen': '',
-        'Kategori Lahan': '',
-        'Berat Buah (Kg)': '',
-        'Denda Grading (Rp)': 'TOTAL',
-        'Total Premi (Rp)': totalKeseluruhan,
-        'Status': '',
+      // ---------- ISI DATA ----------
+      let totalKeseluruhan = 0;
+
+      paidHistory.forEach((data, index) => {
+        const totalPremi = hitungUpah(data.berat_buah, data.denda_grading, data.kategori_lahan);
+        totalKeseluruhan += totalPremi;
+
+        const row = sheet.addRow([
+          index + 1,
+          data.pemanen?.nama_pemanen || 'N/A',
+          data.tanggal_panen,
+          data.kategori_lahan,
+          parseFloat(data.berat_buah) || 0,
+          parseFloat(data.denda_grading) || 0,
+          totalPremi,
+          'Dibayarkan',
+        ]);
+
+        // Warna selang-seling antar baris supaya mudah dibaca
+        const isEvenRow = index % 2 === 0;
+        row.eachCell((cell, colNumber) => {
+          cell.border = {
+            top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+            bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+            left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+            right: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+          };
+          if (isEvenRow) {
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${WARNA_SELANG_SELING}` } };
+          }
+          if (colNumber === 1) cell.alignment = { horizontal: 'center' };
+          if (colNumber === 4) cell.alignment = { horizontal: 'center' };
+          if (colNumber === 8) cell.alignment = { horizontal: 'center' };
+          if (colNumber === 5 || colNumber === 6 || colNumber === 7) {
+            cell.numFmt = '#,##0';
+            cell.alignment = { horizontal: 'right' };
+          }
+        });
+
+        // Label status berwarna hijau
+        row.getCell(8).font = { color: { argb: 'FF059669' }, bold: true, size: 10 };
       });
 
-      // 3. Buat worksheet dari data
-      const worksheet = XLSX.utils.json_to_sheet(rows);
+      // ---------- BARIS TOTAL ----------
+      const totalRow = sheet.addRow(['', '', '', '', '', 'TOTAL KESELURUHAN', totalKeseluruhan, '']);
+      sheet.mergeCells(`A${totalRow.number}:E${totalRow.number}`);
+      totalRow.eachCell((cell, colNumber) => {
+        cell.font = { bold: true, size: 11, color: { argb: `FF${WARNA_JUDUL}` } };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${WARNA_TOTAL}` } };
+        cell.border = {
+          top: { style: 'medium', color: { argb: `FF${WARNA_JUDUL}` } },
+          bottom: { style: 'medium', color: { argb: `FF${WARNA_JUDUL}` } },
+        };
+        if (colNumber === 6) cell.alignment = { horizontal: 'right' };
+        if (colNumber === 7) {
+          cell.numFmt = '#,##0';
+          cell.alignment = { horizontal: 'right' };
+        }
+      });
+      totalRow.height = 24;
 
-      // 4. Atur lebar kolom supaya rapi dan enak dibaca
-      worksheet['!cols'] = [
-        { wch: 5 },  // No
-        { wch: 25 }, // Nama Pemanen
-        { wch: 15 }, // Tanggal Panen
-        { wch: 15 }, // Kategori Lahan
-        { wch: 16 }, // Berat Buah
-        { wch: 18 }, // Denda Grading
-        { wch: 18 }, // Total Premi
-        { wch: 14 }, // Status
+      // ---------- LEBAR KOLOM ----------
+      sheet.columns = [
+        { width: 6 },  // No
+        { width: 26 }, // Nama Pemanen
+        { width: 16 }, // Tanggal Panen
+        { width: 16 }, // Kategori Lahan
+        { width: 18 }, // Berat Buah
+        { width: 20 }, // Denda Grading
+        { width: 20 }, // Total Premi
+        { width: 15 }, // Status
       ];
 
-      // 5. Buat workbook dan tempelkan worksheet
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, 'Rekap Premi');
+      // ---------- GENERATE & DOWNLOAD FILE ----------
+      const buffer = await workbook.xlsx.writeBuffer();
+      const blob = new Blob([buffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
 
-      // 6. Generate nama file otomatis berdasarkan tanggal export
       const today = new Date();
       const tanggalFile = today.toISOString().slice(0, 10); // YYYY-MM-DD
       const fileName = `Laporan_Rekap_Premi_${tanggalFile}.xlsx`;
 
-      // 7. Trigger download ke browser
-      XLSX.writeFile(workbook, fileName);
+      saveAs(blob, fileName);
     } catch (error) {
       console.error('Gagal export laporan:', error);
       alert('Terjadi kesalahan saat membuat file laporan.');

@@ -1,10 +1,41 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import axios from 'axios';
 import {
   Calculator, Save, AlertTriangle, CheckCircle2, Trash2, 
   User, MapPinned, Weight, Trees, Sparkles, ArrowRight,
-  ChevronDown, Check, XCircle
+  ChevronDown, Check, XCircle, WifiOff, RefreshCw, CloudOff
 } from 'lucide-react';
+
+// ================== KONFIGURASI OFFLINE QUEUE ==================
+const OFFLINE_QUEUE_KEY = 'sipeka_offline_panen_queue';
+
+// Ambil antrian tersimpan dari localStorage
+const getOfflineQueue = () => {
+  try {
+    const raw = localStorage.getItem(OFFLINE_QUEUE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+};
+
+// Simpan antrian ke localStorage
+const setOfflineQueue = (queue) => {
+  localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
+};
+
+// Tambah 1 data baru ke antrian offline
+const pushToOfflineQueue = (payload) => {
+  const queue = getOfflineQueue();
+  queue.push({
+    localId: `local_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    payload,
+    createdAt: new Date().toISOString(),
+  });
+  setOfflineQueue(queue);
+  return queue.length;
+};
+// ===================================================================
 
 const InputPanen = () => {
   const [pemanenList, setPemanenList] = useState([]);
@@ -19,7 +50,13 @@ const InputPanen = () => {
 
   const [hasilHitung, setHasilHitung] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  
+
+  // ================== STATE OFFLINE MODE ==================
+  const [isOnline, setIsOnline] = useState(navigator.onLine);
+  const [pendingQueue, setPendingQueue] = useState(getOfflineQueue());
+  const [isSyncing, setIsSyncing] = useState(false);
+  // ============================================================
+
   // State untuk Pop-up/Modal Notifikasi
   const [modalState, setModalState] = useState({
     isOpen: false,
@@ -63,6 +100,60 @@ const InputPanen = () => {
     setHasilHitung(total > 0 ? total : 0);
   }, [formData]);
 
+  // ================== LOGIC SINKRONISASI OFFLINE ==================
+  const syncOfflineQueue = useCallback(async () => {
+    const queue = getOfflineQueue();
+    if (queue.length === 0 || !navigator.onLine) return;
+
+    setIsSyncing(true);
+    const stillFailed = [];
+    let successCount = 0;
+
+    for (const item of queue) {
+      try {
+        await axios.post('http://127.0.0.1:8000/api/panen', item.payload);
+        successCount += 1;
+      } catch (error) {
+        // Kalau masih gagal (server down / offline lagi), simpan lagi ke antrian
+        stillFailed.push(item);
+      }
+    }
+
+    setOfflineQueue(stillFailed);
+    setPendingQueue(stillFailed);
+    setIsSyncing(false);
+
+    if (successCount > 0) {
+      setModalState({
+        isOpen: true,
+        type: 'success',
+        title: 'Sinkronisasi Berhasil',
+        message: `${successCount} data panen yang tersimpan offline berhasil dikirim ke server.`,
+      });
+    }
+  }, []);
+
+  // Pantau status koneksi browser (online/offline)
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      syncOfflineQueue(); // otomatis coba sinkron begitu koneksi kembali
+    };
+    const handleOffline = () => setIsOnline(false);
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    // Coba sinkron sekali saat halaman pertama kali dibuka (jika ada antrian tersisa)
+    syncOfflineQueue();
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [syncOfflineQueue]);
+  // =====================================================================
+
   const handleReset = () => {
     setFormData({ 
       id_pemanen: '', 
@@ -88,6 +179,22 @@ const InputPanen = () => {
       status_sinkron: 'Tersinkron',
     };
 
+    // Kalau browser mendeteksi sedang offline, langsung simpan ke antrian lokal
+    // tanpa perlu mencoba request ke server dulu (lebih cepat & tidak menunggu timeout)
+    if (!navigator.onLine) {
+      const totalPending = pushToOfflineQueue(dataPayload);
+      setPendingQueue(getOfflineQueue());
+      setModalState({
+        isOpen: true,
+        type: 'success',
+        title: 'Tersimpan Secara Offline',
+        message: `Koneksi internet tidak terdeteksi. Data disimpan sementara di perangkat ini (${totalPending} data menunggu sinkron) dan akan otomatis terkirim saat koneksi kembali.`,
+      });
+      handleReset();
+      setIsSubmitting(false);
+      return;
+    }
+
     try {
       await axios.post('http://127.0.0.1:8000/api/panen', dataPayload);
       setModalState({
@@ -98,13 +205,28 @@ const InputPanen = () => {
       });
       handleReset();
     } catch (error) {
-      console.error("Error details:", error.response?.data || error);
-      setModalState({
-        isOpen: true,
-        type: 'error',
-        title: 'Gagal Menyimpan',
-        message: error.response?.data?.message || 'Terjadi kesalahan saat menyimpan data.'
-      });
+      // Kalau errornya karena jaringan/server tidak terjangkau (bukan validasi), masukkan ke antrian offline
+      const isNetworkError = !error.response;
+
+      if (isNetworkError) {
+        const totalPending = pushToOfflineQueue(dataPayload);
+        setPendingQueue(getOfflineQueue());
+        setModalState({
+          isOpen: true,
+          type: 'success',
+          title: 'Tersimpan Secara Offline',
+          message: `Server tidak dapat dihubungi. Data disimpan sementara di perangkat ini (${totalPending} data menunggu sinkron) dan akan otomatis terkirim saat koneksi kembali.`,
+        });
+        handleReset();
+      } else {
+        console.error("Error details:", error.response?.data || error);
+        setModalState({
+          isOpen: true,
+          type: 'error',
+          title: 'Gagal Menyimpan',
+          message: error.response?.data?.message || 'Terjadi kesalahan saat menyimpan data.'
+        });
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -112,6 +234,17 @@ const InputPanen = () => {
 
   return (
     <div className="w-full max-w-7xl mx-auto space-y-8 relative px-4 sm:px-6 lg:px-8">
+
+      {/* BANNER PERINGATAN OFFLINE (muncul otomatis saat koneksi terputus) */}
+      {!isOnline && (
+        <div className="flex items-center gap-3 bg-amber-50 border border-amber-200 rounded-2xl px-5 py-3.5 text-amber-700">
+          <WifiOff size={18} className="shrink-0" />
+          <p className="text-xs sm:text-sm font-semibold">
+            Tidak ada koneksi internet. Data yang disimpan akan tetap aman di perangkat ini dan otomatis terkirim setelah koneksi kembali.
+          </p>
+        </div>
+      )}
+
       {/* HEADER */}
       <div className="relative overflow-hidden rounded-[24px] sm:rounded-[34px] border border-slate-200 bg-gradient-to-br from-[#052E2B] via-[#0B5D54] to-[#12836F] p-6 sm:p-8 md:p-10 shadow-[0_25px_60px_rgba(11,93,84,0.18)]">
         <div className="absolute -top-20 -right-20 w-56 h-56 sm:w-72 sm:h-72 bg-[#B9FF66]/10 rounded-full blur-3xl" />
@@ -152,56 +285,40 @@ const InputPanen = () => {
       {/* FORM CONTENT */}
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_360px] gap-8">
         <form onSubmit={handleSubmit} className="space-y-6 sm:space-y-8">
-          <div className="bg-white border border-slate-200 rounded-[24px] sm:rounded-[32px] p-6 sm:p-8 md:p-10 shadow-[0_20px_50px_rgba(0,0,0,0.05)]">
-            <div className="flex items-center justify-between mb-8 sm:mb-10">
-              <div>
-                <h3 className="text-xl sm:text-2xl font-black text-[#052E2B]">Form Input Panen</h3>
-                <p className="mt-1.5 text-xs sm:text-sm text-slate-500">Lengkapi seluruh data panen dengan benar.</p>
-              </div>
-              <div className="hidden md:flex w-14 h-14 rounded-2xl bg-[#0B5D54]/5 items-center justify-center shrink-0">
-                <Calculator className="text-[#0B5D54]" size={28} />
-              </div>
-            </div>
-            
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-7">
-              {/* DROPDOWN NAMA PEMANEN */}
-              <div className="space-y-2.5 sm:space-y-3">
+          <div className="bg-white border border-slate-200 rounded-[24px] sm:rounded-[30px] p-6 sm:p-8 shadow-[0_20px_50px_rgba(0,0,0,0.05)]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 sm:gap-6">
+              <div className="space-y-2.5 sm:space-y-3 sm:col-span-2" ref={dropdownRef}>
                 <label className="text-[10px] sm:text-[11px] uppercase tracking-[0.18em] font-bold text-slate-400">Nama Pemanen</label>
-                <div className="dropdown w-full" ref={dropdownRef}>
-                  <button 
+                <div className="relative">
+                  <button
                     type="button"
                     onClick={() => setIsOpen(!isOpen)}
-                    className="w-full h-[52px] sm:h-[58px] pl-10 sm:pl-12 pr-4 rounded-2xl border border-slate-200 bg-[#FCFDFD] text-left outline-none transition-all duration-300 flex items-center justify-between focus:border-[#0B5D54] focus:ring-4 focus:ring-[#0B5D54]/10"
+                    className="w-full h-[52px] sm:h-[58px] pl-10 sm:pl-12 pr-4 rounded-2xl border border-slate-200 bg-[#FCFDFD] text-sm text-left outline-none transition-all duration-300 focus:border-[#0B5D54] focus:ring-4 focus:ring-[#0B5D54]/10 flex items-center justify-between"
                   >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <User size={16} className="text-slate-400 shrink-0" />
-                      <span className="text-xs sm:text-sm font-semibold text-slate-700 truncate">{formData.nama_pemanen_terpilih}</span>
-                    </div>
-                    <ChevronDown size={16} className={`text-slate-400 transition-transform duration-200 shrink-0 ${isOpen ? 'rotate-180' : ''}`} />
+                    <span className={formData.id_pemanen ? 'text-slate-800 font-medium' : 'text-slate-400'}>
+                      {formData.nama_pemanen_terpilih}
+                    </span>
+                    <ChevronDown size={16} className={`text-slate-400 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
                   </button>
+                  <User size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
 
                   {isOpen && (
-                    <ul className="dropdown-content menu w-full rounded-2xl bg-white border border-slate-200 shadow-xl p-2 z-50 mt-2 max-h-56 overflow-y-auto">
-                      <li className="p-2 text-[11px] font-bold text-slate-400 border-b">Pilih Pemanen yang Terdaftar:</li>
+                    <div className="absolute z-20 mt-2 w-full bg-white border border-slate-200 rounded-2xl shadow-xl max-h-60 overflow-y-auto">
                       {pemanenList.map((p) => (
-                        <li key={p.id_pemanen}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setFormData({ 
-                                ...formData, 
-                                id_pemanen: p.id_pemanen, 
-                                nama_pemanen_terpilih: p.nama_pemanen 
-                              });
-                              setIsOpen(false);
-                            }}
-                            className="w-full text-left px-4 py-3 rounded-xl hover:bg-slate-50 transition-all text-xs sm:text-sm font-medium text-slate-700"
-                          >
-                            {p.nama_pemanen}
-                          </button>
-                        </li>
+                        <button
+                          key={p.id_pemanen}
+                          type="button"
+                          onClick={() => {
+                            setFormData({ ...formData, id_pemanen: p.id_pemanen, nama_pemanen_terpilih: p.nama_pemanen });
+                            setIsOpen(false);
+                          }}
+                          className="w-full text-left px-4 py-3 text-sm hover:bg-slate-50 flex items-center justify-between"
+                        >
+                          {p.nama_pemanen}
+                          {formData.id_pemanen === p.id_pemanen && <Check size={14} className="text-[#0B5D54]" />}
+                        </button>
                       ))}
-                    </ul>
+                    </div>
                   )}
                 </div>
               </div>
@@ -272,28 +389,55 @@ const InputPanen = () => {
 
         {/* SIDEBAR */}
         <div className="space-y-6">
+          {/* CARD OFFLINE MODE - SEKARANG MENAMPILKAN STATUS ASLI */}
           <div className="bg-white border border-slate-200 rounded-[24px] sm:rounded-[30px] p-6 sm:p-7 shadow-[0_20px_50px_rgba(0,0,0,0.05)]">
             <div className="flex items-center gap-3 mb-5 sm:mb-6">
-              <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-emerald-100 flex items-center justify-center shrink-0">
-                <CheckCircle2 className="text-emerald-600" size={22} />
+              <div className={`w-10 h-10 sm:w-12 sm:h-12 rounded-2xl flex items-center justify-center shrink-0 ${isOnline ? 'bg-emerald-100' : 'bg-amber-100'}`}>
+                {isOnline ? (
+                  <CheckCircle2 className="text-emerald-600" size={22} />
+                ) : (
+                  <CloudOff className="text-amber-600" size={22} />
+                )}
               </div>
               <div>
                 <h3 className="font-bold text-[#052E2B] text-sm sm:text-base">Offline Mode</h3>
-                <p className="text-[11px] sm:text-sm text-slate-500">Sinkronisasi aktif</p>
+                <p className="text-[11px] sm:text-sm text-slate-500">
+                  {isOnline ? 'Terhubung ke server' : 'Sedang offline'}
+                </p>
               </div>
             </div>
             <div className="space-y-4 text-xs sm:text-sm">
-              <div className="p-3.5 sm:p-4 rounded-2xl bg-emerald-50 border border-emerald-100">
-                <p className="leading-6 text-emerald-700">Data akan tetap tersimpan otomatis ketika jaringan tidak stabil.</p>
+              <div className={`p-3.5 sm:p-4 rounded-2xl border ${isOnline ? 'bg-emerald-50 border-emerald-100' : 'bg-amber-50 border-amber-100'}`}>
+                <p className={`leading-6 ${isOnline ? 'text-emerald-700' : 'text-amber-700'}`}>
+                  {isOnline
+                    ? 'Data akan tetap tersimpan otomatis ketika jaringan tidak stabil.'
+                    : 'Koneksi terputus. Data yang disimpan sekarang akan mengantre dan otomatis terkirim saat online kembali.'}
+                </p>
               </div>
               <div className="flex items-center justify-between py-2.5 sm:py-3 border-b border-slate-100">
-                <span className="text-slate-500">Penyimpanan Lokal</span>
-                <span className="font-bold text-emerald-600">Aktif</span>
+                <span className="text-slate-500">Status Koneksi</span>
+                <span className={`font-bold ${isOnline ? 'text-emerald-600' : 'text-amber-600'}`}>
+                  {isOnline ? 'Online' : 'Offline'}
+                </span>
               </div>
-              <div className="flex items-center justify-between py-2.5 sm:py-3">
-                <span className="text-slate-500">Sinkronisasi Cloud</span>
-                <span className="font-bold text-[#0B5D54]">Real-Time</span>
+              <div className="flex items-center justify-between py-2.5 sm:py-3 border-b border-slate-100">
+                <span className="text-slate-500">Data Menunggu Sinkron</span>
+                <span className={`font-bold ${pendingQueue.length > 0 ? 'text-amber-600' : 'text-[#0B5D54]'}`}>
+                  {pendingQueue.length} data
+                </span>
               </div>
+
+              {pendingQueue.length > 0 && (
+                <button
+                  type="button"
+                  onClick={syncOfflineQueue}
+                  disabled={isSyncing || !isOnline}
+                  className="w-full h-[44px] rounded-xl bg-[#0B5D54] text-white font-semibold text-xs flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed hover:bg-[#052E2B] transition-colors"
+                >
+                  <RefreshCw size={14} className={isSyncing ? 'animate-spin' : ''} />
+                  {isSyncing ? 'Menyinkronkan...' : 'Sinkronkan Sekarang'}
+                </button>
+              )}
             </div>
           </div>
           <div className="rounded-[24px] sm:rounded-[30px] border border-[#0B5D54]/10 bg-[#0B5D54]/5 p-6 sm:p-7">
